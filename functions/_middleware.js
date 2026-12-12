@@ -12,6 +12,11 @@ const SECURITY_HEADERS = {
 };
 
 export async function onRequest(context) {
+  // Keep repository notes and database setup files out of the public site.
+  const path = new URL(context.request.url).pathname;
+  if (/^\/(?:README[^/]*|SECURITY_DEPLOY\.md|VERSION\.txt|functions\/.*)$|\.sql$/i.test(path)) {
+    return new Response("Not Found", { status: 404, headers: SECURITY_HEADERS });
+  }
   const response = await context.next();
   const headers = new Headers(response.headers);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) headers.set(name, value);

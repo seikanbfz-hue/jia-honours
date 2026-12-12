@@ -102,6 +102,9 @@ export async function onRequestPost({ request, env }) {
     }
     const expectedUpdatedAt = hasExpectedVersion ? body.expectedUpdatedAt : "";
     const expectedTime = Date.parse(expectedUpdatedAt);
+    if (expectedUpdatedAt && (!Number.isFinite(expectedTime) || expectedTime >= 8640000000000000)) {
+      throw new ApiError(400, "INVALID_PROFILE_VERSION", "资料版本无效，请刷新页面后重试。");
+    }
     // Keep the version distinct even when two saves happen in one millisecond.
     const now = new Date(Math.max(Date.now(), Number.isFinite(expectedTime) ? expectedTime + 1 : 0)).toISOString();
     const values = PROFILE_COLUMNS.map((column) => profile[column]);

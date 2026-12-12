@@ -1,0 +1,5 @@
+.mobile-controls,.header-actions,.nav-actions,.member-menu-toggle,.mobile-lang,.slide-controls,.member-cta,.panel-actions,.vision-film-player,.article-language,.skip+header select {display:none!important}
+header .nav {flex-wrap:wrap;height:auto;padding-block:16px}
+header .nav .navlinks {display:flex;flex-wrap:wrap;gap:4px 1rem}
+header .navlinks a {min-height:36px}
+.vision-film-noscript {color:#241916}

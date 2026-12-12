@@ -46,20 +46,23 @@ export async function onRequestPost({ request, env }) {
       number: body.phoneNumber,
     });
 
-    await verifyTurnstile(request, env, body.turnstileToken, "auth");
     await enforceRateLimits(db, env, request, "register", [
       { scope: "ip-1h", limit: 10, windowSeconds: 60 * 60 },
+    ]);
+    await verifyTurnstile(request, env, body.turnstileToken, "auth");
+    await enforceRateLimits(db, env, request, "register", [
       { scope: "email-1h", value: email, limit: 5, windowSeconds: 60 * 60 },
     ]);
-
-    const existing = await db.prepare("SELECT id FROM users WHERE email = ? LIMIT 1").bind(email).first();
-    if (existing) throw new ApiError(409, "EMAIL_EXISTS", "这个邮箱已经注册，可以直接登录。");
 
     const codeRow = await verifyEmailCode(db, env, {
       email,
       code: verificationCode,
       purpose: "register",
     });
+    // Only confirm an existing account after proof of email ownership.
+    const existing = await db.prepare("SELECT id FROM users WHERE email = ? LIMIT 1").bind(email).first();
+    if (existing) throw new ApiError(409, "EMAIL_EXISTS", "这个邮箱已经注册，可以直接登录。");
+
     const id = randomId("usr");
     const passwordHash = await hashPassword(password);
     const now = new Date().toISOString();

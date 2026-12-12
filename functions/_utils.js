@@ -79,14 +79,33 @@ export async function readJson(request, { maxBytes = 16 * 1024 } = {}) {
     throw new ApiError(413, "PAYLOAD_TOO_LARGE", "请求内容过大。");
   }
 
-  let text;
+  let text = "";
+  let reader;
   try {
-    text = await request.text();
+    reader = request.body && request.body.getReader();
+    if (!reader) throw new ApiError(400, "INVALID_JSON", "请求格式不正确。");
+    const bodyDecoder = new TextDecoder();
+    let bytesRead = 0;
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytesRead += value.byteLength;
+      if (bytesRead > maxBytes) {
+        // Enforce the cap before buffering the rest of a chunked upload.
+        reader.cancel().catch(() => {});
+        throw new ApiError(413, "PAYLOAD_TOO_LARGE", "请求内容过大。");
+      }
+      text += bodyDecoder.decode(value, { stream: true });
+    }
+    text += bodyDecoder.decode();
   } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError(400, "INVALID_JSON", "请求格式不正确。");
+  } finally {
+    if (reader) reader.releaseLock();
   }
-  if (!text || encoder.encode(text).byteLength > maxBytes) {
-    throw new ApiError(text ? 413 : 400, text ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON", text ? "请求内容过大。" : "请求格式不正确。");
+  if (!text) {
+    throw new ApiError(400, "INVALID_JSON", "请求格式不正确。");
   }
 
   let data;
@@ -619,7 +638,7 @@ export async function createSession(userId, request, env, db, expectedPasswordHa
     SET revoked_at = ?
     WHERE user_id = ? AND revoked_at IS NULL AND id NOT IN (
       SELECT id FROM sessions WHERE user_id = ? AND revoked_at IS NULL
-      ORDER BY created_at DESC LIMIT 10
+      ORDER BY created_at DESC, rowid DESC LIMIT 10
     )
   `).bind(createdAt, userId, userId).run();
   return token;
@@ -693,27 +712,22 @@ export async function verifyTurnstile(request, env, token, expectedAction = "") 
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
-  let verificationResponse;
+  let result;
   try {
-    verificationResponse = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
+    const verificationResponse = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
       body: form,
       signal: controller.signal,
     });
+    if (!verificationResponse.ok) {
+      throw new ApiError(503, "TURNSTILE_UNAVAILABLE", "人机验证服务暂时不可用，请稍后再试。");
+    }
+    // The deadline must also cover a stalled or incomplete response body.
+    result = await verificationResponse.json();
   } catch (error) {
     throw new ApiError(503, "TURNSTILE_UNAVAILABLE", "人机验证服务暂时不可用，请稍后再试。");
   } finally {
     clearTimeout(timeout);
-  }
-  if (!verificationResponse.ok) {
-    throw new ApiError(503, "TURNSTILE_UNAVAILABLE", "人机验证服务暂时不可用，请稍后再试。");
-  }
-
-  let result;
-  try {
-    result = await verificationResponse.json();
-  } catch (error) {
-    throw new ApiError(503, "TURNSTILE_UNAVAILABLE", "人机验证服务暂时不可用，请稍后再试。");
   }
   if (!result || result.success !== true) {
     throw new ApiError(400, "TURNSTILE_FAILED", "人机验证未通过，请重试。");
@@ -805,11 +819,21 @@ export async function insertVerificationCode(db, env, { email, code, purpose, re
 
 export async function activateVerificationCode(db, { id, email, purpose }) {
   const now = new Date().toISOString();
+  // Mail providers may complete requests out of order. Only supersede older
+  // records; an older completion must never invalidate a newer code.
   await db.prepare(`
     UPDATE email_verification_codes
     SET used_at = ?
     WHERE email = ? AND purpose = ? AND id <> ? AND used_at IS NULL
-  `).bind(now, email, purpose, id).run();
+      AND EXISTS (
+        SELECT 1 FROM email_verification_codes AS activated
+        WHERE activated.id = ? AND activated.email = ? AND activated.purpose = ?
+          AND activated.used_at IS NULL
+          AND (email_verification_codes.created_at < activated.created_at
+            OR (email_verification_codes.created_at = activated.created_at
+              AND email_verification_codes.rowid < activated.rowid))
+      )
+  `).bind(now, email, purpose, id, id, email, purpose).run();
 }
 
 export async function deleteVerificationCode(db, id) {
@@ -821,7 +845,7 @@ export async function verifyEmailCode(db, env, { email, code, purpose }) {
     SELECT id, code_hash, attempt_count, expires_at, used_at
     FROM email_verification_codes
     WHERE email = ? AND purpose = ?
-    ORDER BY created_at DESC
+    ORDER BY created_at DESC, rowid DESC
     LIMIT 1
   `).bind(email, purpose).first();
   const now = Date.now();
@@ -852,7 +876,7 @@ function escapeHtml(value) {
     .replace(/'/g, "&#39;");
 }
 
-export async function sendVerificationEmail(env, { to, code, fullName = "", purpose = "register" }) {
+export async function sendVerificationEmail(env, { to, code, lang = "en", purpose = "register" }) {
   const apiKey = String(env.RESEND_API_KEY || "").trim();
   const from = String(env.EMAIL_FROM || "").trim();
   if (!apiKey || !from) {
@@ -860,30 +884,51 @@ export async function sendVerificationEmail(env, { to, code, fullName = "", purp
   }
   const siteName = String(env.SITE_NAME || "Jia Honours").slice(0, 100);
   const safeSiteName = escapeHtml(siteName);
-  const safeFullName = escapeHtml(String(fullName || "").slice(0, 160));
+  // Older clients sent no language preference and received English messages.
+  const locale = lang === "ja" || lang === "zh" ? lang : "en";
   const isReset = purpose === "reset";
-  const subject = isReset ? `${siteName} Password Reset Code` : `${siteName} Verification Code`;
-  const actionText = isReset ? "reset your password" : "complete your registration";
-  const text = `Your Jia Honours verification code is ${code}. Use it to ${actionText}. This code expires in 10 minutes.`;
+  const copy = {
+    zh: {
+      title: isReset ? "重置密码验证码" : "注册验证码",
+      body: isReset ? "请使用以下验证码重置密码。" : "请使用以下验证码完成会员注册。",
+      note: "验证码在 10 分钟内有效，请勿向他人透露。如非本人操作，请忽略此邮件。",
+    },
+    ja: {
+      title: isReset ? "パスワード再設定用の認証コード" : "会員登録用の認証コード",
+      body: isReset ? "パスワードの再設定には、以下の認証コードを入力してください。" : "会員登録を完了するには、以下の認証コードを入力してください。",
+      note: "認証コードの有効期限は10分です。第三者には教えないでください。お心当たりのない場合は、このメールを破棄してください。",
+    },
+    en: {
+      title: isReset ? "Password Reset Code" : "Registration Code",
+      body: isReset ? "Use this code to reset your password." : "Use this code to complete your registration.",
+      note: "This code expires in 10 minutes. Do not share it with anyone. If you did not request this code, please ignore this email.",
+    },
+  }[locale];
+  const subject = siteName + " · " + copy.title;
+  const text = [subject, copy.body, code, copy.note].join("\n\n");
   const html = `
-    <div style="font-family:Arial,sans-serif;line-height:1.6;color:#1c1917">
-      <h2>${safeSiteName}</h2>
-      <p>${safeFullName ? `Dear ${safeFullName},` : "Hello,"}</p>
-      <p>Use the following verification code to ${actionText}:</p>
-      <p style="font-size:28px;font-weight:bold;letter-spacing:4px">${code}</p>
-      <p>This code expires in 10 minutes. If you did not make this request, you can safely ignore this email.</p>
+    <div lang="${locale}" style="font-family:Arial,sans-serif;line-height:1.7;color:#2c221f;max-width:540px">
+      <h2 style="color:#651c2b">${safeSiteName} · ${copy.title}</h2>
+      <p>${copy.body}</p>
+      <p style="font-size:28px;font-weight:bold;letter-spacing:4px">${escapeHtml(code)}</p>
+      <p>${copy.note}</p>
     </div>
   `;
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
   let response;
   try {
     response = await fetch("https://api.resend.com/emails", {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ from, to, subject, text, html }),
+      signal: controller.signal,
     });
   } catch (error) {
     throw new ApiError(503, "EMAIL_UNAVAILABLE", "邮件服务暂时不可用，请稍后再试。");
+  } finally {
+    clearTimeout(timeout);
   }
   if (!response.ok) {
     console.error(`[email] provider returned status ${response.status}`);

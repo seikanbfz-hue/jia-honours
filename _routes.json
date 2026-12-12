@@ -1,5 +1,12 @@
 {
   "version": 1,
-  "include": ["/api/*"],
+  "include": [
+    "/api/*",
+    "/README*",
+    "/SECURITY_DEPLOY.md",
+    "/VERSION.txt",
+    "/*.sql",
+    "/functions/*"
+  ],
   "exclude": []
 }

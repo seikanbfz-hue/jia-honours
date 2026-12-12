@@ -1,6 +1,5 @@
 import {
   activateVerificationCode,
-  ApiError,
   assertSameOrigin,
   deleteVerificationCode,
   enforceRateLimits,
@@ -26,19 +25,20 @@ export async function onRequestPost({ request, env }) {
     await ensureCoreSchema(db);
     const body = await readJson(request);
     const email = validateEmail(body.email);
-    const fullName = validateFullName(body.fullName, { optional: true });
+    validateFullName(body.fullName, { optional: true });
 
-    await verifyTurnstile(request, env, body.turnstileToken, "auth");
     await enforceRateLimits(db, env, request, "send-register-code", [
       { scope: "ip-10m", limit: 5, windowSeconds: 10 * 60 },
+    ]);
+    await verifyTurnstile(request, env, body.turnstileToken, "auth");
+    await enforceRateLimits(db, env, request, "send-register-code", [
       { scope: "email-1m", value: email, limit: 1, windowSeconds: 60 },
       { scope: "email-1h", value: email, limit: 5, windowSeconds: 60 * 60 },
     ]);
 
     const existing = await db.prepare("SELECT id FROM users WHERE email = ? LIMIT 1").bind(email).first();
-    if (existing) {
-      throw new ApiError(409, "EMAIL_EXISTS", "这个邮箱已经注册，可以直接登录。");
-    }
+    // Give the same public acknowledgement for existing and new addresses.
+    if (existing) return json({ ok: true });
 
     const code = randomVerificationCode();
     const record = await insertVerificationCode(db, env, {
@@ -48,7 +48,7 @@ export async function onRequestPost({ request, env }) {
       request,
     });
     try {
-      await sendVerificationEmail(env, { to: email, code, fullName, purpose: "register" });
+      await sendVerificationEmail(env, { to: email, code, lang: body.lang, purpose: "register" });
       await activateVerificationCode(db, { id: record.id, email, purpose: "register" });
     } catch (error) {
       await deleteVerificationCode(db, record.id);
