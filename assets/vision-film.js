@@ -1,39 +1,39 @@
-/* Published YouTube IDs for the V9 film. Keep each language mapped explicitly. */
+/* Published YouTube IDs for the V11 film. Keep each language mapped explicitly. */
 window.JIA_VISION_VIDEO_IDS = Object.freeze({
-  zh: 'OnEt8TNVrhk',
-  en: 'jNj7ekPyBvE',
-  ja: 'r58LlaIkgUY'
+  zh: 'HOcbk4sUrQA',
+  en: 'Bm3qbbt2TAM',
+  ja: 'U2DJbjUs7g8'
 });
 
 (function () {
   'use strict';
   const COPY = {
     zh: {
-      kicker: 'OUR VISION', title: '荣誉的下一程',
-      description: '以家族、慈善与文化传承为主题，展望荣誉的下一程。',
-      note: '组织愿景 · AI 概念影像 · 59 秒',
+      kicker: 'OUR VISION', title: '台下的那个人',
+      description: '掌声响起时，你最想在台下看见谁？年轻的修书人从师傅那里学会一门手艺，也把一份善意传给了后来人。',
+      note: '组织愿景 · AI 演绎 · 60 秒',
       play: '播放中文版影片', external: '在 YouTube 观看中文版',
       externalLabel: '在 YouTube 观看中文版（在新标签页打开）',
       privacy: '点击播放后将连接 YouTube。',
-      pending: '影片正在准备中。', player: '荣誉的下一程 — 中文版'
+      pending: '影片正在准备中。', player: '台下的那个人 — 中文版'
     },
     en: {
-      kicker: 'OUR VISION', title: 'The Next Chapter of Honour',
-      description: 'A vision for the next chapter of honour, shaped by family, charity and cultural heritage.',
-      note: 'Our vision · AI concept film · 59 seconds',
+      kicker: 'OUR VISION', title: 'A Face in the Crowd',
+      description: 'As the applause begins, whose face do you look for? A young book restorer remembers the man who taught him more than a craft.',
+      note: 'Our vision · AI dramatisation · 60 seconds',
       play: 'Play the English film', external: 'Watch in English on YouTube',
       externalLabel: 'Watch the English film on YouTube in a new tab',
       privacy: 'Playing the film connects to YouTube.',
-      pending: 'The film is being prepared.', player: 'The Next Chapter of Honour — English film'
+      pending: 'The film is being prepared.', player: 'A Face in the Crowd — English film'
     },
     ja: {
-      kicker: 'OUR VISION', title: '栄誉の、その先へ',
-      description: '家族、慈善、文化の継承をテーマに、栄誉のこれからを描きます。',
-      note: '組織のビジョン · AI コンセプト映像 · 59 秒',
+      kicker: 'OUR VISION', title: '客席にいるあの人',
+      description: '拍手が響く中、客席に誰の顔を探しますか。本の修復を学んだ青年が、師から受け継いだ技と思いやりを次の世代へ伝えます。',
+      note: '私たちの願い · AI による映像作品 · 60 秒',
       play: '日本語の映像を再生', external: 'YouTube で日本語版を見る',
       externalLabel: 'YouTube で日本語版を見る（新しいタブ）',
       privacy: '再生すると YouTube に接続します。',
-      pending: '映像を準備しています。', player: '栄誉の、その先へ — 日本語版'
+      pending: '映像を準備しています。', player: '客席にいるあの人 — 日本語版'
     }
   };
   let currentLanguage = null;
@@ -73,7 +73,7 @@ window.JIA_VISION_VIDEO_IDS = Object.freeze({
     button.disabled = !videoId;
     if (videoId && document.getElementById('vision-film-privacy')) button.setAttribute('aria-describedby', 'vision-film-privacy');
     const poster = document.createElement('img');
-    poster.src = 'assets/vision-film-' + lang + '.jpg';
+    poster.src = 'assets/vision-film-' + lang + '.jpg?v=20261212-v11';
     poster.alt = '';
     poster.width = 1920;
     poster.height = 1080;
